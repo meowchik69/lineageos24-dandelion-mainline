@@ -1,0 +1,12 @@
+on post-fs-data
+    start liveboot
+
+service liveboot /system/bin/sh -c "exec /system/bin/logcat -v brief -b main -b system -b crash *:I > /dev/tty0 2>&1"
+    class core
+    user root
+    group root log readproc
+    seclabel u:r:shell:s0
+    oneshot
+
+on property:sys.boot_completed=1
+    stop liveboot

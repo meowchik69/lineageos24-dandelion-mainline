@@ -1,0 +1,289 @@
+--- a/src/imagination/common/pvr_device_info.c
++++ b/src/imagination/common/pvr_device_info.c
+@@ -36,6 +36,7 @@
+ #include "device_info/gx6650.h"
+ #include "device_info/ge7800.h"
+ #include "device_info/ge8300.h"
++#include "device_info/ge8320.h"
+ #include "device_info/axe-1-16m.h"
+ #include "device_info/bxe-2-32.h"
+ #include "device_info/bxe-4-32.h"
+@@ -54,6 +55,7 @@
+    &pvr_device_info_22_67_54_30,
+    &pvr_device_info_22_68_54_30,
+    &pvr_device_info_22_102_54_38,
++   &pvr_device_info_22_87_104_18,
+    &pvr_device_info_33_15_11_3,
+    &pvr_device_info_36_29_52_182,
+    &pvr_device_info_36_50_54_182,
+@@ -88,6 +90,7 @@
+       CASE_PACKED_BVNC_DEVICE_INFO(22, 67, 54, 30);
+       CASE_PACKED_BVNC_DEVICE_INFO(22, 68, 54, 30);
+       CASE_PACKED_BVNC_DEVICE_INFO(22, 102, 54, 38);
++      CASE_PACKED_BVNC_DEVICE_INFO(22, 87, 104, 18);
+       CASE_PACKED_BVNC_DEVICE_INFO(33, 15, 11, 3);
+       CASE_PACKED_BVNC_DEVICE_INFO(36, 29, 52, 182);
+       CASE_PACKED_BVNC_DEVICE_INFO(36, 50, 54, 182);
+--- a/src/imagination/include/hwdef/rogue_hw_utils.h
++++ b/src/imagination/include/hwdef/rogue_hw_utils.h
+@@ -154,10 +154,10 @@
+    *x_out = DIV_ROUND_UP(width * scale_x, tile_samples_x);
+    *y_out = DIV_ROUND_UP(height * scale_y, tile_samples_y);
+ 
+-   if (PVR_HAS_FEATURE(dev_info, simple_internal_parameter_format)) {
+-      assert(PVR_GET_FEATURE_VALUE(dev_info,
+-                                   simple_parameter_format_version,
+-                                   0U) == 2U);
++   if (PVR_HAS_FEATURE(dev_info, simple_internal_parameter_format) &&
++       PVR_GET_FEATURE_VALUE(dev_info,
++                             simple_parameter_format_version,
++                             0U) == 2U) {
+       /* Align to a 2x2 tile block. */
+       *x_out = ALIGN_POT(*x_out, 2);
+       *y_out = ALIGN_POT(*y_out, 2);
+--- a/src/imagination/vulkan/pvr_arch_job_render.c
++++ b/src/imagination/vulkan/pvr_arch_job_render.c
+@@ -127,20 +127,33 @@
+    rogue_get_num_macrotiles_xy(dev_info, &info->mtiles_x, &info->mtiles_y);
+ 
+    if (PVR_HAS_FEATURE(dev_info, simple_internal_parameter_format)) {
+-      assert(PVR_GET_FEATURE_VALUE(dev_info,
+-                                   simple_parameter_format_version,
+-                                   0) == 2);
+-      /* Set up 16 macrotiles with a multiple of 2x2 tiles per macrotile,
+-       * which is aligned to a tile group.
+-       */
+-      info->mtile_x1 = DIV_ROUND_UP(info->num_tiles_x, 8) * 2;
+-      info->mtile_y1 = DIV_ROUND_UP(info->num_tiles_y, 8) * 2;
+-      info->mtile_x2 = 0;
+-      info->mtile_y2 = 0;
+-      info->mtile_x3 = 0;
+-      info->mtile_y3 = 0;
+-      info->x_tile_max = ALIGN_POT(info->num_tiles_x, 2) - 1;
+-      info->y_tile_max = ALIGN_POT(info->num_tiles_y, 2) - 1;
++      uint32_t spf_ver = PVR_GET_FEATURE_VALUE(dev_info,
++                                               simple_parameter_format_version,
++                                               0);
++      if (spf_ver == 1) {
++         /* SPF v1 (Series 8XE): 1 macrotile covering all tiles. */
++         info->mtile_x1 = info->num_tiles_x;
++         info->mtile_y1 = info->num_tiles_y;
++         info->mtile_x2 = 0;
++         info->mtile_y2 = 0;
++         info->mtile_x3 = 0;
++         info->mtile_y3 = 0;
++         info->x_tile_max = info->num_tiles_x - 1;
++         info->y_tile_max = info->num_tiles_y - 1;
++      } else {
++         assert(spf_ver == 2);
++         /* Set up 16 macrotiles with a multiple of 2x2 tiles per macrotile,
++          * which is aligned to a tile group.
++          */
++         info->mtile_x1 = DIV_ROUND_UP(info->num_tiles_x, 8) * 2;
++         info->mtile_y1 = DIV_ROUND_UP(info->num_tiles_y, 8) * 2;
++         info->mtile_x2 = 0;
++         info->mtile_y2 = 0;
++         info->mtile_x3 = 0;
++         info->mtile_y3 = 0;
++         info->x_tile_max = ALIGN_POT(info->num_tiles_x, 2) - 1;
++         info->y_tile_max = ALIGN_POT(info->num_tiles_y, 2) - 1;
++      }
+    } else {
+       /* Set up 16 macrotiles with a multiple of 4x4 tiles per macrotile. */
+       info->mtile_x1 = ALIGN_POT(DIV_ROUND_UP(info->num_tiles_x, 4), 4);
+@@ -1100,23 +1113,30 @@
+       /* This is valid even when we don't have a depth attachment because:
+        *  - zload_format is set to a sensible default above, and
+        *  - job->depth_clear_value is set to a sensible default in that case.
++       *
++       * Series 8XE (GE8320, SPF v1) always interprets ISP_BGOBJDEPTH as
++       * IEEE-754 F32 even when ZLS format is 16BITINT / 24BITINT.
+        */
+-      switch (zload_format) {
+-      case ROGUE_CR_ZLS_FORMAT_TYPE_F32Z:
+-      case ROGUE_CR_ZLS_FORMAT_TYPE_F64Z:
++      if (PVR_HAS_FEATURE(dev_info, s8xe)) {
+          value.value = fui(depth_clear);
+-         break;
++      } else {
++         switch (zload_format) {
++         case ROGUE_CR_ZLS_FORMAT_TYPE_F32Z:
++         case ROGUE_CR_ZLS_FORMAT_TYPE_F64Z:
++            value.value = fui(depth_clear);
++            break;
++
++         case ROGUE_CR_ZLS_FORMAT_TYPE_16BITINT:
++            value.value = _mesa_float_to_unorm(depth_clear, 16);
++            break;
++
++         case ROGUE_CR_ZLS_FORMAT_TYPE_24BITINT:
++            value.value = _mesa_float_to_unorm(depth_clear, 24);
++            break;
+ 
+-      case ROGUE_CR_ZLS_FORMAT_TYPE_16BITINT:
+-         value.value = _mesa_float_to_unorm(depth_clear, 16);
+-         break;
+-
+-      case ROGUE_CR_ZLS_FORMAT_TYPE_24BITINT:
+-         value.value = _mesa_float_to_unorm(depth_clear, 24);
+-         break;
+-
+-      default:
+-         UNREACHABLE("Unsupported depth format");
++         default:
++            UNREACHABLE("Unsupported depth format");
++         }
+       }
+    }
+    stream_ptr += pvr_cmd_length(CR_ISP_BGOBJDEPTH);
+--- a/src/imagination/vulkan/pvr_arch_framebuffer.c
++++ b/src/imagination/vulkan/pvr_arch_framebuffer.c
+@@ -42,17 +42,21 @@
+       header.pres_terminate = true;
+    }
+ 
++   const struct pvr_device_info *const dev_info = &device->pdevice->dev_info;
++   uint32_t spf_ver = 0;
++   PVR_FEATURE_VALUE(dev_info, simple_parameter_format_version, &spf_ver);
++   const uint32_t block_x =
++      (spf_ver == 1 && PVR_HAS_FEATURE(dev_info, tile_size_16x16))
++         ? 16U
++         : ROGUE_TA_STATE_TERMINATE0_CLIP_RIGHT_BLOCK_SIZE_IN_PIXELS;
++   const uint32_t block_y =
++      (spf_ver == 1 && PVR_HAS_FEATURE(dev_info, tile_size_16x16))
++         ? 16U
++         : ROGUE_TA_STATE_TERMINATE0_CLIP_BOTTOM_BLOCK_SIZE_IN_PIXELS;
++
+    pvr_csb_pack (&ppp_state[1], TA_STATE_TERMINATE0, term0) {
+-      term0.clip_right =
+-         DIV_ROUND_UP(
+-            width,
+-            ROGUE_TA_STATE_TERMINATE0_CLIP_RIGHT_BLOCK_SIZE_IN_PIXELS) -
+-         1;
+-      term0.clip_bottom =
+-         DIV_ROUND_UP(
+-            height,
+-            ROGUE_TA_STATE_TERMINATE0_CLIP_BOTTOM_BLOCK_SIZE_IN_PIXELS) -
+-         1;
++      term0.clip_right = DIV_ROUND_UP(width, block_x) - 1;
++      term0.clip_bottom = DIV_ROUND_UP(height, block_y) - 1;
+    }
+ 
+    pvr_csb_pack (&ppp_state[2], TA_STATE_TERMINATE1, term1) {
+--- /dev/null
++++ b/src/imagination/common/device_info/ge8320.h
+@@ -0,0 +1,114 @@
++/*
++ * Copyright © 2025 Imagination Technologies Ltd.
++ * Copyright © 2026 Xiaomi Redmi 9A (dandelion) Mainline Bring-up
++ *
++ * SPDX-License-Identifier: MIT
++ */
++
++#ifndef GE8320_H
++#define GE8320_H
++
++#include <stdbool.h>
++
++#include "pvr_device_info.h"
++
++#define PVR_DEVICE_IDENT_22_V_104_18 \
++   .device_id = 0x22104018, .series_name = "Rogue", \
++   .public_name = "GE8320", .arch = PVR_DEVICE_ARCH_ROGUE
++
++static const struct pvr_device_features pvr_device_features_22_V_104_18 = {
++   .has_astc = true,
++   .has_common_store_size_in_dwords = true,
++   .has_compute = true,
++   .has_compute_overlap = true,
++   .has_gs_rta_support = true,
++   .has_ipf_creq_pf = true,
++   .has_isp_max_tiles_in_flight = true,
++   .has_isp_samples_per_pixel = true,
++   .has_max_instances_per_pds_task = true,
++   .has_max_multisample = true,
++   .has_max_partitions = true,
++   .has_max_usc_tasks = true,
++   .has_num_clusters = true,
++   .has_num_raster_pipes = true,
++   .has_pbe2_in_xe = true,
++   .has_pbe_filterable_f16 = true,
++   .has_pbe_yuv = true,
++   .has_roguexe = true,
++   .has_simple_internal_parameter_format = true,
++   .has_simple_internal_parameter_format_v1 = true,
++   .has_simple_parameter_format_version = true,
++   .has_slc_cache_line_size_bits = true,
++   .has_tile_size_16x16 = true,
++   .has_tile_size_x = true,
++   .has_tile_size_y = true,
++   .has_tpu_parallel_instances = true,
++   .has_transform_feedback_query_bits = true,
++   .has_unified_store_depth = true,
++   .has_usc_f16sop_u8 = true,
++   .has_usc_itrsmp = true,
++   .has_usc_itrsmp_enhanced = true,
++   .has_usc_itr_parallel_instances = true,
++   .has_usc_min_output_registers_per_pix = true,
++   .has_usc_slots = true,
++   .has_uvs_banks = true,
++   .has_uvs_pba_entries = true,
++   .has_uvs_vtx_entries = true,
++   .has_vdm_cam_size = true,
++
++   /* Exact values verified from rogue_22.87.104.18_v1.fw device_info */
++   .common_store_size_in_dwords = 1216U * 4U * 4U,
++   .isp_max_tiles_in_flight = 7U,
++   .isp_samples_per_pixel = 1U,
++   .max_instances_per_pds_task = 32U,
++   .max_multisample = 4U,
++   .max_partitions = 10U,
++   .max_usc_tasks = 104U,
++   .num_clusters = 1U,
++   .num_raster_pipes = 1U,
++   .simple_parameter_format_version = 1U,
++   .slc_cache_line_size_bits = 512U,
++   .tile_size_x = 16U,
++   .tile_size_y = 16U,
++   .tpu_parallel_instances = 4U,
++   .transform_feedback_query_bits = 32U,
++   .unified_store_depth = 208U,
++   .usc_itr_parallel_instances = 16U,
++   .usc_min_output_registers_per_pix = 2U,
++   .usc_slots = 64U,
++   .uvs_banks = 4U,
++   .uvs_pba_entries = 320U,
++   .uvs_vtx_entries = 288U,
++   .vdm_cam_size = 64U,
++
++   .has_s8xe = true,
++};
++
++static const struct pvr_device_enhancements
++   pvr_device_enhancements_22_87_104_18 = {
++      /* Exact ERNs verified from rogue_22.87.104.18_v1.fw (35421, 38748, 42606, 57596; NO 42307!) */
++      .has_ern35421 = true,
++      .has_ern38748 = true,
++   };
++
++static const struct pvr_device_quirks pvr_device_quirks_22_87_104_18 = {
++   .has_brn49927 = true,
++   .has_brn66011 = true,
++   .has_brn70165 = true,
++   .has_brn74056 = true,
++};
++
++static const struct pvr_device_info pvr_device_info_22_87_104_18 = {
++   .ident = {
++      PVR_DEVICE_IDENT_22_V_104_18,
++      .b = 22,
++      .v = 87,
++      .n = 104,
++      .c = 18,
++   },
++   .features = pvr_device_features_22_V_104_18,
++   .enhancements = pvr_device_enhancements_22_87_104_18,
++   .quirks = pvr_device_quirks_22_87_104_18,
++};
++
++#endif /* GE8320_H */

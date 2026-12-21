@@ -1,0 +1,4 @@
+# Android fstab for Xiaomi Redmi 9A (dandelion) mainline
+/dev/block/mmcblk0p41                      /data        ext4    nodev,noatime,nosuid,errors=panic  wait,check,formattable
+/dev/block/mmcblk0p40                      /cache       ext4    nodev,noatime,nosuid               wait,check,formattable
+/devices/platform/soc/*.usb/usb*           auto         auto    defaults                           voldmanaged=usb:auto

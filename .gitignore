@@ -1,0 +1,9 @@
+*.img
+*.so
+*.ko
+*.fw
+*.bin
+*.apex
+*.cpio.gz
+build/
+.DS_Store
