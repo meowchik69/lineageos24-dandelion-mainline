@@ -80,10 +80,10 @@ index 5c965ef02..9a290ea3f 100644
  	pvr_watchdog_init(pvr_dev);
  
 diff --git a/drivers/gpu/drm/imagination/pvr_fw.c b/drivers/gpu/drm/imagination/pvr_fw.c
-index 850a3ec8e..ee87bb299 100644
+index 850a3ec8e..0b1ddfc1d 100644
 --- a/drivers/gpu/drm/imagination/pvr_fw.c
 +++ b/drivers/gpu/drm/imagination/pvr_fw.c
-@@ -22,8 +22,18 @@
+@@ -22,8 +22,21 @@
  #include <linux/firmware.h>
  #include <linux/math.h>
  #include <linux/minmax.h>
@@ -99,10 +99,13 @@ index 850a3ec8e..ee87bb299 100644
 +static bool pvr_fw_dm_overlap_disable;
 +module_param_named(fw_dm_overlap_disable, pvr_fw_dm_overlap_disable, bool, 0444);
 +
++static unsigned int pvr_fw_cfg_extra;
++module_param_named(fw_cfg_extra, pvr_fw_cfg_extra, uint, 0444);
++
  #define FW_MAX_SUPPORTED_MAJOR_VERSION 1
  
  #define FW_BOOT_TIMEOUT_USEC 5000000
-@@ -418,9 +428,13 @@ fw_sysdata_init(void *cpu_ptr, void *priv)
+@@ -418,9 +431,19 @@ fw_sysdata_init(void *cpu_ptr, void *priv)
  
  	WARN_ON(PVR_FEATURE_VALUE(pvr_dev, slc_size_in_kilobytes, &slc_size_in_kilobytes));
  
@@ -114,10 +117,16 @@ index 850a3ec8e..ee87bb299 100644
 +	if (pvr_fw_disable_clkgating)
 +		config_flags |= ROGUE_FWIF_INICFG_DISABLE_CLKGATING_EN;
 +
++	if (pvr_fw_cfg_extra)
++		config_flags |= pvr_fw_cfg_extra;
++
++	drm_info_once(from_pvr_device(pvr_dev),
++		      "FW config_flags=0x%x (extra=0x%x)\n", config_flags, pvr_fw_cfg_extra);
++
  	fwif_sysdata->config_flags = config_flags;
  }
  
-@@ -434,8 +448,13 @@ fw_runtime_cfg_init(void *cpu_ptr, void *priv)
+@@ -434,8 +457,13 @@ fw_runtime_cfg_init(void *cpu_ptr, void *priv)
  	WARN_ON(!clock_speed_hz);
  
  	runtime_cfg->core_clock_speed = clock_speed_hz;
@@ -134,10 +143,10 @@ index 850a3ec8e..ee87bb299 100644
  				  &runtime_cfg->default_dusts_num_init) != 0);
  
 diff --git a/drivers/gpu/drm/imagination/pvr_fw_startstop.c b/drivers/gpu/drm/imagination/pvr_fw_startstop.c
-index e24ed6fc4..b9917b45e 100644
+index e24ed6fc4..202480f8d 100644
 --- a/drivers/gpu/drm/imagination/pvr_fw_startstop.c
 +++ b/drivers/gpu/drm/imagination/pvr_fw_startstop.c
-@@ -9,18 +9,48 @@
+@@ -9,18 +9,58 @@
  #include "pvr_rogue_meta.h"
  #include "pvr_vm.h"
  
@@ -154,6 +163,12 @@ index e24ed6fc4..b9917b45e 100644
 +static int pvr_slc_bypass = -1;
 +module_param_named(slc_bypass, pvr_slc_bypass, int, 0444);
 +
++static unsigned long long pvr_slc_bypass_mask;
++module_param_named(slc_bypass_mask, pvr_slc_bypass_mask, ullong, 0444);
++
++static unsigned int pvr_slc_misc_extra;
++module_param_named(slc_misc_extra, pvr_slc_misc_extra, uint, 0444);
++
 +static int pvr_axi_ace_mode;
 +module_param_named(axi_ace_mode, pvr_axi_ace_mode, int, 0444);
 +
@@ -161,6 +176,10 @@ index e24ed6fc4..b9917b45e 100644
  rogue_axi_ace_list_init(struct pvr_device *pvr_dev)
  {
 +	u64 reg_val;
++	u64 hw_def = pvr_cr_read64(pvr_dev, ROGUE_CR_AXI_ACE_LITE_CONFIGURATION);
++
++	drm_info_once(from_pvr_device(pvr_dev),
++		      "AXI_ACE_LITE hw_def=0x%llx mode=%d\n", hw_def, pvr_axi_ace_mode);
 +
 +	if (pvr_axi_ace_mode == 1)
 +		return;
@@ -187,26 +206,34 @@ index e24ed6fc4..b9917b45e 100644
  		(3U << ROGUE_CR_AXI_ACE_LITE_CONFIGURATION_AWDOMAIN_NON_SNOOPING_SHIFT) |
  		(3U << ROGUE_CR_AXI_ACE_LITE_CONFIGURATION_ARDOMAIN_NON_SNOOPING_SHIFT) |
  		(2U << ROGUE_CR_AXI_ACE_LITE_CONFIGURATION_ARDOMAIN_CACHE_MAINTENANCE_SHIFT) |
-@@ -88,8 +118,19 @@ rogue_slc_init(struct pvr_device *pvr_dev)
+@@ -88,7 +128,27 @@ rogue_slc_init(struct pvr_device *pvr_dev)
  	if (PVR_HAS_QUIRK(pvr_dev, 71242) && !PVR_HAS_FEATURE(pvr_dev, gpu_multicore_support))
  		reg_val |= ROGUE_CR_SLC_CTRL_MISC_LAZYWB_OVERRIDE_EN;
  
++	if (pvr_slc_misc_extra)
++		reg_val |= pvr_slc_misc_extra;
++
 +	bool bypass = pvr_slc_bypass > 0 ||
 +		      (pvr_slc_bypass < 0 &&
 +		       of_device_is_compatible(from_pvr_device(pvr_dev)->dev->of_node,
 +					       "mediatek,mt6765-gpu"));
 +
  	pvr_cr_write32(pvr_dev, ROGUE_CR_SLC_CTRL_MISC, reg_val);
- 
-+	if (bypass) {
++	drm_info_once(from_pvr_device(pvr_dev),
++		      "SLC_CTRL_MISC=0x%x (extra=0x%x) bypass=%d mask=0x%llx\n",
++		      reg_val, pvr_slc_misc_extra, bypass, pvr_slc_bypass_mask);
++
++	if (pvr_slc_bypass_mask) {
++		pvr_cr_write64(pvr_dev, ROGUE_CR_SLC_CTRL_BYPASS,
++			       pvr_slc_bypass_mask);
++	} else if (bypass) {
 +		pvr_cr_write64(pvr_dev, ROGUE_CR_SLC_CTRL_BYPASS,
 +			       ROGUE_CR_SLC_CTRL_BYPASS_ALL_EN);
 +		drm_info_once(from_pvr_device(pvr_dev), "SLC bypass enabled\n");
 +	}
-+
+ 
  	return 0;
  }
- 
 diff --git a/drivers/gpu/drm/imagination/pvr_hwrt.c b/drivers/gpu/drm/imagination/pvr_hwrt.c
 index 05c68c78d..631825dd6 100644
 --- a/drivers/gpu/drm/imagination/pvr_hwrt.c
