@@ -22,7 +22,7 @@ Related repositories:
 | **Battery (`mt6357-battery`)** | Working | Real percentage, voltage, temp, charging status via patched `android.hardware.health-service.dandelion` |
 | **CPU / ZRAM** | Working | `policy0` 900–2300 MHz, `policy4` 400–1800 MHz (`schedutil 500/10000 us`), `75%` ZRAM (~1.3 GB) |
 | **ADB / Root** | Working | `musb-hdrc.0`, `ro.adb.secure=0`, SELinux `permissive` |
-| **LPDDR4X DVFSRC (3200 MT/s)** | Not working | Runs at base OPP (`1534 MT/s`, `dvfsrc-vcore=650 mV`); `spmfw-idx=1` + `mtk-dvfsrc-dram` timed out (`-110`) |
+| **LPDDR4X (`2392–3200 MT/s`)** | Partial | Bootloader (LK) leaves DRAM fast (`DVFSRC_EN=0`, measured `7.22 GB/s` 4-thread read vs `6.14 GB/s` ceiling of `1534 MT/s`; stock logs `ddr=[3][3200]`). Dynamic DVFSRC scaling does not work (`mtk-dvfsrc-dram` timed out `-110`) |
 | **Cameras / Sensors / Flashlight** | Not working | Camera services stopped in `dandelion-hw-init.sh` to save RAM |
 | **Bluetooth / Cellular (MD1)** | Not working | Not enabled |
 

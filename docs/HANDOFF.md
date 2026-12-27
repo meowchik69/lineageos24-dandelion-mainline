@@ -40,7 +40,7 @@
   4. **Отвергнутые эксперименты (НЕ включать):** `powervr.fw_dm_overlap_disable=1` (вызывал лавину page fault'ов на `0x8000220540` и порчу UI), `debug.sf.latch_unsignaled=1` / `debug.sf.disable_backpressure=1` (вызывали чёрные блоки при пропуске синхронизации кадров), `powervr.active_pm_ms=1000` (без 50 мс PM-сброса учащались `Guilty lockup`, медиана в Settings проседала до `300 ms`) и `ro.vendor.hwc.use_overlay_planes=true` (при скролле вызывал page fault'ы на `0x8000c...`).
   5. **Почему остаются микролаги (для следующей доводки):**
      - `SurfaceFlinger` всё ещё композитит многослойные сцены через `CLIENT` (Zink), а `RenderThread` ждёт буферы (`DequeueBufferDuration` 38–158 мс в `framestats`) и синхронный `pvr_mmu_flush_exec`.
-     - `LPDDR4X` сейчас работает на базовой OPP через `mtk-dvfsrc` (`dvfsrc-vcore = 650 mV`): тест подключения `mediatek,mt6765-dvfsrc-dram` + `&spm_sleep` (`mediatek,spmfw-idx = <1>`) дал `-ETIMEDOUT (-110)` при `probe` (`target OPP: 5, dram: 0, vcore: 0`, регистр `DVFSRC_LEVEL` оставался `0` даже при `SPM firmware 1, status 1`), поэтому для разгона памяти до `3200 MT/s` нужно сверить стоковый `spmfw-idx` / `DVFSRC_START` под `dandelion`.
+     - `LPDDR4X` **не** заперта на `1534 MT/s`: по `devmem` `DVFSRC_BASIC_CONTROL (0x10012000) = 0x8` (`DVFSRC_EN=0`, `LEVEL=0`), 4-поточное чтение показало `7.22 GB/s` (выше теоретического потолка `1534 MT/s` = `6.14 GB/s`), а стоковый `dmesg.txt` показывает `ddr=[3][3200]` (`__spmfw_idx 0x1`). LK оставляет память на быстрой частоте (`2392–3200 MT/s`). Не работает именно динамический скейлинг DVFSRC: `mediatek,mt6765-dvfsrc-dram` + `&spm_sleep` (`mediatek,spmfw-idx = <1>`) дал `-ETIMEDOUT (-110)`, и даже сток 4.19 писал `mtk-dvfsrc: spm init fails: -2`.
 
 ---
 
